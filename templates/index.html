@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Rescue Command Dashboard</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+        :root {
+            --bg-color: #0b0f19;
+            --panel-bg: rgba(16, 25, 36, 0.8);
+            --neon-blue: #00d2ff;
+            --neon-green: #00ff88;
+            --alert-red: #ff2a2a;
+            --text-main: #c5c6c7;
+        }
+        
+        body {
+            background-color: var(--bg-color);
+            background-image: radial-gradient(circle at center, #111a22 0%, #000 100%);
+            color: var(--text-main); font-family: 'Segoe UI', sans-serif;
+            margin: 0; padding: 20px; display: flex; gap: 20px; height: 100vh; box-sizing: border-box; overflow: hidden;
+        }
+
+        /* Radar Area */
+        .radar-section {
+            flex: 2; position: relative; border-radius: 12px;
+            background: rgba(0,0,0,0.4); border: 1px solid rgba(0, 210, 255, 0.15);
+            box-shadow: inset 0 0 50px rgba(0,0,0,0.8);
+            display: flex; flex-direction: column; overflow: hidden;
+        }
+        canvas { display: block; width: 100%; height: 100%; flex: 1; }
+
+        /* Emergency Strobe Banner */
+        #emergencyBanner {
+            position: absolute; top: 0; left: 0; right: 0;
+            background: rgba(255, 42, 42, 0.9); color: white;
+            text-align: center; font-weight: bold; font-size: 20px; letter-spacing: 4px;
+            padding: 15px; display: none; z-index: 10;
+            animation: strobe 1s infinite;
+        }
+        @keyframes strobe {
+            0% { background: rgba(255, 42, 42, 0.9); }
+            50% { background: rgba(200, 0, 0, 0.9); }
+            100% { background: rgba(255, 42, 42, 0.9); }
+        }
+
+        /* Data Panel Area */
+        .sidebar {
+            flex: 1; min-width: 380px; display: flex; flex-direction: column; gap: 15px;
+        }
+
+        .card {
+            background: var(--panel-bg); backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.05); border-radius: 10px; padding: 20px;
+            display: flex; flex-direction: column;
+        }
+        .card-header { font-size: 13px; text-transform: uppercase; color: #6b8396; letter-spacing: 2px; margin-bottom: 15px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 8px; }
+
+        /* Target Cards */
+        #target-list { flex: 1; overflow-y: auto; max-height: 400px; padding-right: 5px; }
+        .target-card {
+            background: rgba(0,0,0,0.4); padding: 15px; border-radius: 8px; margin-bottom: 10px;
+            border-left: 4px solid #6b8396; transition: 0.3s;
+        }
+        .target-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .target-id { font-size: 18px; font-weight: bold; color: white; }
+        .target-status { font-size: 11px; padding: 4px 8px; border-radius: 4px; font-weight: bold; background: rgba(0,255,136,0.1); color: var(--neon-green); }
+        
+        .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px;}
+        .data-box { background: rgba(0,0,0,0.5); padding: 10px; border-radius: 6px; }
+        .data-label { font-size: 10px; color: #6b8396; text-transform: uppercase; }
+        .data-value { font-size: 16px; font-weight: bold; font-family: monospace; margin-top: 5px; }
+
+        /* Logs & Controls */
+        .log-box { height: 130px; overflow-y: auto; font-family: monospace; font-size: 12px; color: #888; background: rgba(0,0,0,0.6); padding: 10px; border-radius: 6px; }
+        
+        .controls { display: flex; gap: 10px; margin-top: auto; }
+        button {
+            flex: 1; padding: 15px; font-size: 14px; font-weight: bold; cursor: pointer; border-radius: 8px;
+            transition: 0.2s; text-transform: uppercase; letter-spacing: 1px;
+        }
+        .btn-primary { background: rgba(0, 210, 255, 0.1); border: 1px solid var(--neon-blue); color: var(--neon-blue); }
+        .btn-primary:hover { background: rgba(0, 210, 255, 0.3); }
+        .btn-primary.active { background: rgba(0, 210, 255, 0.4); color: white; }
+        
+        .btn-danger { background: rgba(255, 42, 42, 0.1); border: 1px solid var(--alert-red); color: var(--alert-red); display: none; }
+        .btn-danger:hover { background: rgba(255, 42, 42, 0.4); color: white; }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background: #334; border-radius: 3px; }
+    </style>
+</head>
+<body>
+
+    <div class="radar-section">
+        <div id="emergencyBanner">⚠ SITE COLLAPSE DETECTED - SEARCH & RESCUE INITIATED ⚠</div>
+        <canvas id="radarCanvas"></canvas>
+    </div>
+
+    <div class="sidebar">
+        <div class="card" style="flex: 2;">
+            <div class="card-header">Target Telemetry</div>
+            <div id="target-list">
+                <div style="color: #666; text-align: center; padding: 20px; font-family: monospace;">SYSTEM OFFLINE</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">System Event Log</div>
+            <div class="log-box" id="logBox"></div>
+        </div>
+
+        <div class="controls">
+            <button id="simBtn" class="btn-primary" onclick="toggleSim()">Start Tracking</button>
+            <button id="accidentBtn" class="btn-danger" onclick="triggerAccident()">Trigger Collapse</button>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        const canvas = document.getElementById('radarCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let SCALE = 45; 
+        function resize() { 
+            canvas.width = canvas.parentElement.clientWidth; 
+            canvas.height = canvas.parentElement.clientHeight; 
+            SCALE = Math.min(canvas.width, canvas.height) / 14; 
+        }
+        window.addEventListener('resize', resize); resize();
+
+        const receivers = {{ receivers | tojson }};
+        let targets = {}; 
+        let simActive = false;
+        let emergencyMode = false;
+
+        function mToPx(x, y) {
+            const cx = 5.0, cy = 4.33; // Centered on the receiver triangle
+            return { 
+                px: (canvas.width / 2) + ((x - cx) * SCALE), 
+                py: (canvas.height / 2) - ((y - cy) * SCALE) 
+            };
+        }
+
+        function updateSidebar() {
+            const container = document.getElementById('target-list');
+            const now = Date.now();
+            let html = '';
+            let count = 0;
+
+            const sortedTags = Object.values(targets).sort((a, b) => a.tag_id.localeCompare(b.tag_id));
+
+            sortedTags.forEach(t => {
+                if (now - t.lastSeen < 2500 || simActive) {
+                    count++;
+                    const isTrapped = emergencyMode && t.tag_id === 'Worker-2';
+                    const stateColor = isTrapped ? "var(--alert-red)" : "var(--neon-green)";
+                    const stateText = isTrapped ? "TRAPPED" : "SAFE";
+                    const stateBg = isTrapped ? "rgba(255, 42, 42, 0.15)" : "rgba(0, 255, 136, 0.15)";
+                    
+                    html += `
+                        <div class="target-card" style="border-left-color: ${stateColor};">
+                            <div class="target-header">
+                                <div class="target-id">${t.tag_id}</div>
+                                <div class="target-status" style="background: ${stateBg}; color: ${stateColor};">${stateText}</div>
+                            </div>
+                            <div class="data-grid">
+                                <div class="data-box">
+                                    <div class="data-label">Coordinates</div>
+                                    <div class="data-value" style="color: ${isTrapped ? 'var(--alert-red)' : 'var(--neon-blue)'}">${t.x.toFixed(2)}m, ${t.y.toFixed(2)}m</div>
+                                </div>
+                                <div class="data-box">
+                                    <div class="data-label">Signal (RSSI)</div>
+                                    <div class="data-value" style="color: ${stateColor}">${t.rssi.toFixed(1)} dBm</div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }
+            });
+
+            if (count === 0) html = `<div style="color: #666; text-align: center; padding: 20px; font-family: monospace;">NO ACTIVE FIXES</div>`;
+            container.innerHTML = html;
+        }
+
+        function drawRadar() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const gridCenter = mToPx(5, 4.33); 
+            const now = Date.now();
+
+            // Background Grid Rings
+            ctx.strokeStyle = emergencyMode ? 'rgba(255, 42, 42, 0.08)' : 'rgba(0, 210, 255, 0.05)';
+            ctx.lineWidth = 1;
+            for (let r = 2; r <= 30; r += 2) {
+                ctx.beginPath(); ctx.arc(gridCenter.px, gridCenter.py, r * SCALE, 0, Math.PI * 2); ctx.stroke();
+            }
+
+            // Draw Receivers
+            receivers.forEach(rx => {
+                const pos = mToPx(rx.x, rx.y);
+                ctx.beginPath(); ctx.arc(pos.px, pos.py, 6, 0, Math.PI * 2);
+                ctx.fillStyle = '#00d2ff'; ctx.fill();
+                ctx.fillStyle = 'white'; ctx.font = 'bold 11px sans-serif';
+                ctx.fillText(`RX-${rx.id}`, pos.px - 14, pos.py + 20);
+            });
+
+            // Draw Targets & Triangulation Lines
+            Object.entries(targets).forEach(([id, t]) => {
+                if (now - t.lastSeen > 2500 && !simActive) {
+                    delete targets[id]; updateSidebar(); return;
+                }
+
+                const targetPos = mToPx(t.x, t.y);
+                const isTrapped = emergencyMode && t.tag_id === 'Worker-2';
+
+                // ONLY draw triangulation lines if emergency mode is active and it's the trapped worker
+                if (isTrapped) {
+                    receivers.forEach(rx => {
+                        const rxPos = mToPx(rx.x, rx.y);
+                        const dist = Math.hypot(t.x - rx.x, t.y - rx.y).toFixed(1);
+                        
+                        // Dashed Triangulation Line
+                        ctx.beginPath();
+                        ctx.moveTo(rxPos.px, rxPos.py);
+                        ctx.lineTo(targetPos.px, targetPos.py);
+                        ctx.strokeStyle = 'rgba(255, 42, 42, 0.5)';
+                        ctx.setLineDash([5, 5]); ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]); 
+
+                        // Distance Box
+                        const midX = (rxPos.px + targetPos.px) / 2;
+                        const midY = (rxPos.py + targetPos.py) / 2;
+                        ctx.fillStyle = 'rgba(255, 42, 42, 0.2)';
+                        ctx.fillRect(midX - 18, midY - 10, 45, 18); 
+                        ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace';
+                        ctx.fillText(`${dist}m`, midX - 14, midY + 3);
+                    });
+                }
+
+                // Target Core & Confidence Radius
+                const confRadius = Math.max(15, Math.min(150, (Math.abs(t.rssi) - 30) * 1.5));
+                const pulse = isTrapped ? Math.abs(Math.sin(now / 200)) * 10 : 0; // Fast pulse if trapped
+                
+                // Uncertainty Radius
+                ctx.beginPath();
+                ctx.arc(targetPos.px, targetPos.py, confRadius + pulse, 0, Math.PI * 2);
+                ctx.fillStyle = isTrapped ? 'rgba(255, 42, 42, 0.15)' : 'rgba(0, 255, 136, 0.1)'; 
+                ctx.fill();
+                ctx.strokeStyle = isTrapped ? 'rgba(255, 42, 42, 0.8)' : 'rgba(0, 255, 136, 0.8)';
+                ctx.setLineDash(isTrapped ? [4, 6] : [2, 4]); ctx.lineWidth = isTrapped ? 2 : 1; ctx.stroke(); ctx.setLineDash([]);
+
+                // Center Dot
+                ctx.beginPath(); ctx.arc(targetPos.px, targetPos.py, 6, 0, Math.PI * 2);
+                ctx.fillStyle = isTrapped ? '#ff2a2a' : '#00ff88'; ctx.fill();
+                
+                ctx.fillStyle = 'white'; ctx.font = 'bold 14px monospace';
+                ctx.fillText(t.tag_id, targetPos.px + 12, targetPos.py + 5);
+            });
+
+            requestAnimationFrame(drawRadar);
+        }
+        drawRadar(); 
+
+        // WebSockets
+        socket.on('update_target', function(data) {
+            data.lastSeen = Date.now();
+            targets[data.tag_id] = data; 
+            updateSidebar();
+        });
+
+        socket.on('alert', function(data) {
+            emergencyMode = true;
+            
+            // Remove the workers who escaped from the active dictionary
+            for (let id in targets) { if (id !== 'Worker-2') delete targets[id]; }
+            updateSidebar();
+
+            const banner = document.getElementById('emergencyBanner');
+            banner.innerText = data.msg;
+            banner.style.display = 'block';
+            document.getElementById('accidentBtn').style.display = 'none';
+        });
+
+        socket.on('log', function(data) {
+            const box = document.getElementById('logBox');
+            const color = data.msg.includes('COLLAPSE') ? 'var(--alert-red)' : '#888';
+            box.innerHTML += `<div style="color: ${color}">> ${data.msg}</div>`;
+            if(box.childNodes.length > 50) box.removeChild(box.firstChild); 
+            box.scrollTop = box.scrollHeight;
+        });
+
+        function toggleSim() {
+            simActive = !simActive;
+            const btn = document.getElementById('simBtn');
+            const accBtn = document.getElementById('accidentBtn');
+            
+            if (simActive) {
+                btn.innerText = "Stop Tracking";
+                btn.classList.add('active');
+                accBtn.style.display = 'block'; 
+                emergencyMode = false;
+                document.getElementById('emergencyBanner').style.display = 'none';
+            } else {
+                btn.innerText = "Start Tracking";
+                btn.classList.remove('active');
+                accBtn.style.display = 'none';
+                targets = {}; updateSidebar();
+            }
+            socket.emit('toggle_sim', {state: simActive});
+        }
+
+        function triggerAccident() {
+            socket.emit('trigger_accident');
+        }
+    </script>
+</body>
+</html>
